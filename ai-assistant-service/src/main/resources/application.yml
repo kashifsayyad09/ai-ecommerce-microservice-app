@@ -1,0 +1,140 @@
+server:
+  port: 8086
+
+spring:
+  application:
+    name: ai-assistant-service
+
+  # ── Groq API via Spring AI OpenAI provider ──────────────────────────────
+  # Groq is OpenAI-API-compatible. We override the base-url to point at Groq.
+  # Set GROQ_API_KEY env var (or replace the placeholder below).
+  ai:
+    openai:
+      api-key: ${GROQ_API_KEY:your-groq-api-key-here}
+      base-url: https://api.groq.com/openai/v1
+
+      chat:
+        options:
+          model: ${GROQ_CHAT_MODEL:llama3-70b-8192}   # fastest & smartest
+          temperature: 0.7
+          max-tokens: 2048
+          # Other great Groq models you can swap in:
+          #   llama3-8b-8192          (ultra-fast, lighter)
+          #   mixtral-8x7b-32768      (long context)
+          #   gemma2-9b-it            (Google Gemma 2)
+          #   llama-3.1-70b-versatile (latest Llama 3.1)
+
+      # Groq does NOT provide embeddings; we use a separate local model
+      # via Spring AI's OpenAI-compatible embedding endpoint.
+      # Option A (recommended): run a local nomic-embed-text with Ollama just for embeddings.
+      # Option B: use OpenAI text-embedding-3-small (set OPENAI_API_KEY separately).
+      embedding:
+        options:
+          model: ${GROQ_EMBEDDING_MODEL:text-embedding-ada-002}
+
+  # ── Separate embedding provider (OpenAI text-embedding-3-small) ─────────
+  # If you want free local embeddings, run Ollama with nomic-embed-text and
+  # set EMBEDDING_BASE_URL=http://localhost:11434/v1, EMBEDDING_API_KEY=ollama
+  # The GroqAiConfig bean picks these up to build a dedicated EmbeddingModel.
+  embedding:
+    provider:
+      base-url: ${EMBEDDING_BASE_URL:https://api.openai.com/v1}
+      api-key: ${EMBEDDING_API_KEY:${GROQ_API_KEY:your-groq-api-key-here}}
+      model: ${EMBEDDING_MODEL:text-embedding-3-small}
+
+  # ── Datasource (PostgreSQL + pgvector) ──────────────────────────────────
+  datasource:
+    url: jdbc:postgresql://localhost:5432/ai_ecommerce_db
+    username: postgres
+    password: postgres
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 5
+      connection-timeout: 30000
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+
+  # ── Redis ────────────────────────────────────────────────────────────────
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      password: redis-secret
+      timeout: 2000ms
+      lettuce:
+        pool:
+          max-active: 10
+
+  # ── Kafka ────────────────────────────────────────────────────────────────
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: ai-service-group
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+  # ── Config Server ────────────────────────────────────────────────────────
+  config:
+    uri: http://localhost:8888
+    username: config
+    password: config-secret
+
+# ── Eureka ───────────────────────────────────────────────────────────────────
+eureka:
+  client:
+    service-url:
+      defaultZone: http://eureka:eureka-secret@localhost:8761/eureka/
+  instance:
+    prefer-ip-address: true
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+# ── Feign ────────────────────────────────────────────────────────────────────
+feign:
+  client:
+    config:
+      default:
+        connect-timeout: 5000
+        read-timeout: 60000     # Groq is fast but give room for complex prompts
+  circuitbreaker:
+    enabled: true
+
+# ── Actuator ─────────────────────────────────────────────────────────────────
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"
+  endpoint:
+    health:
+      show-details: always
+  tracing:
+    sampling:
+      probability: 1.0
+  zipkin:
+    tracing:
+      endpoint: http://localhost:9411/api/v2/spans
+
+# ── Groq rate-limit guard (requests per minute) ──────────────────────────────
+groq:
+  rate-limit:
+    requests-per-minute: 30   # free tier; paid tier: 14400 rpm
+
+# ── Logging ───────────────────────────────────────────────────────────────────
+logging:
+  level:
+    com.ecommerce.ai: DEBUG
+    org.springframework.ai: INFO
+    org.springframework.kafka: WARN
